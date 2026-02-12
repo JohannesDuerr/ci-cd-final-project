@@ -1,0 +1,88 @@
+apiVersion: tekton.dev/v1beta1
+kind: Pipeline
+metadata:
+  name: counters-ci-cd
+spec:
+  workspaces:
+    - name: output
+  params:
+    - name: repo-url
+      type: string
+    - name: revision
+      type: string
+      default: main
+    - name: image
+      type: string
+      description: Full image name incl. tag (e.g., quay.io/<org>/counters-api:latest)
+    - name: app-name
+      type: string
+      default: counters-api
+    - name: flake8-target
+      type: string
+      default: service
+    - name: nose-args
+      type: string
+      # Adjust cover-package to your code package if needed
+      default: "-v --with-spec --spec-color --with-coverage --cover-package=app"
+
+  tasks:
+    - name: cleanup
+      taskRef:
+        name: cleanup
+      workspaces:
+        - name: source
+          workspace: output
+
+    - name: git-clone
+      runAfter: [cleanup]
+      taskRef:
+        kind: ClusterTask
+        name: git-clone
+      params:
+        - name: url
+          value: $(params.repo-url)
+        - name: revision
+          value: $(params.revision)
+        - name: depth
+          value: "1"
+      workspaces:
+        - name: output
+          workspace: output
+
+    - name: flake8
+      runAfter: [git-clone]
+      taskRef:
+        name: flake8
+      params:
+        - name: target
+          value: $(params.flake8-target)
+      workspaces:
+        - name: source
+          workspace: output
+
+    - name: nosetests
+      runAfter: [flake8]
+      taskRef:
+        name: nose
+      params:
+        - name: args
+          value: $(params.nose-args)
+      workspaces:
+        - name: source
+          workspace: output
+
+    - name: build-image
+      runAfter: [nosetests]
+      taskRef:
+        kind: ClusterTask
+        name: buildah
+      params:
+        - name: IMAGE
+          value: $(params.image)
+        - name: CONTEXT
+          value: .
+        - name: TLSVERIFY
+          value: "false"
+      workspaces:
+        - name: source
+          workspace: output
